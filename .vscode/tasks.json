@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Android: Compila APK Debug",
+      "type": "shell",
+      "command": "$env:JAVA_HOME = Join-Path $env:USERPROFILE '.jdks\\jbr-21.0.11'; $g = Get-ChildItem (Join-Path $env:USERPROFILE '.gradle\\wrapper\\dists\\gradle-8.10.2-bin') -Filter 'gradle.bat' -Recurse | Select-Object -First 1 -ExpandProperty FullName; & $g -p '${workspaceFolder}\\apps\\android-native' assembleDebug --offline --build-cache",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: Compila APK Release",
+      "type": "shell",
+      "command": "$env:JAVA_HOME = Join-Path $env:USERPROFILE '.jdks\\jbr-21.0.11'; $g = Get-ChildItem (Join-Path $env:USERPROFILE '.gradle\\wrapper\\dists\\gradle-8.10.2-bin') -Filter 'gradle.bat' -Recurse | Select-Object -First 1 -ExpandProperty FullName; & $g -p '${workspaceFolder}\\apps\\android-native' assembleRelease --offline --build-cache",
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: Esegui Test Unitari",
+      "type": "shell",
+      "command": "$env:JAVA_HOME = Join-Path $env:USERPROFILE '.jdks\\jbr-21.0.11'; $g = Get-ChildItem (Join-Path $env:USERPROFILE '.gradle\\wrapper\\dists\\gradle-8.10.2-bin') -Filter 'gradle.bat' -Recurse | Select-Object -First 1 -ExpandProperty FullName; & $g -p '${workspaceFolder}\\apps\\android-native' testDebugUnitTest --offline",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: Apri Cartella APK Debug",
+      "type": "shell",
+      "command": "explorer '${workspaceFolder}\\apps\\android-native\\app\\build\\outputs\\apk\\debug'",
+      "problemMatcher": []
+    }
+  ]
+}
