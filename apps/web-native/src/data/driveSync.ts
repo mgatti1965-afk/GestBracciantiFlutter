@@ -46,9 +46,9 @@ export async function saveToGoogleDrive(params: {
     }
   }
 
-  const { filename, csvContent, exportDate, headerDate } = await repo.exportFullBackup(false);
+  const { csvContent, exportDate, headerDate } = await repo.exportFullBackup(false);
   await googleDriveService.uploadBackupFile(csvContent);
-  await repo.commitBackupSync({ filename, csvContent, exportDate, headerDate });
+  await repo.commitBackupSync({ exportDate, headerDate, saveInHistory: false });
 
   toast.show('Dati salvati su Google Drive!');
   return { status: 'synced', exportDate, headerDate };
