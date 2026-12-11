@@ -106,6 +106,7 @@ export async function renderOthersView(params: {
     if (onRefreshChrome) {
       await onRefreshChrome();
     }
+    await refreshSyncStatus();
   };
   ownerSurnameIn.addEventListener('change', saveOwner);
   ownerNameIn.addEventListener('change', saveOwner);
@@ -129,6 +130,7 @@ export async function renderOthersView(params: {
     if (onRefreshChrome) {
       await onRefreshChrome();
     }
+    await refreshSyncStatus();
   });
 
   const updateFestiveDays = async () => {
@@ -141,6 +143,7 @@ export async function renderOthersView(params: {
     if (onRefreshChrome) {
       await onRefreshChrome();
     }
+    await refreshSyncStatus();
   };
   satCheck.addEventListener('change', updateFestiveDays);
   sunCheck.addEventListener('change', updateFestiveDays);
@@ -173,7 +176,7 @@ export async function renderOthersView(params: {
               : '<span class="badge badge-warning">⚪ Google Drive non connesso</span>'
           }
         </div>
-        <div class="small-note" style="font-weight: 600; color: ${hasUnexported ? '#b45309' : 'var(--muted)'};">
+        <div id="drive-sync-status" class="small-note" style="font-weight: 600; color: ${hasUnexported ? '#b45309' : 'var(--muted)'};">
           ${
             hasUnexported
               ? '⚠️ Modifiche locali da salvare su Drive'
@@ -254,7 +257,29 @@ export async function renderOthersView(params: {
   });
 
   // Salva su Drive (senza creare file CSV locali)
+  const driveSyncStatusEl = syncCard.querySelector<HTMLElement>('#drive-sync-status')!;
   const driveSaveBtn = syncCard.querySelector<HTMLButtonElement>('#drive-save-btn');
+
+  const refreshSyncStatus = async (): Promise<boolean> => {
+    const [freshSettings, unexported] = await Promise.all([
+      repo.getSettings(),
+      repo.hasUnexportedChanges(),
+    ]);
+    settings = freshSettings;
+    const syncLabel = freshSettings.lastExportDate
+      ? formatDateTime(freshSettings.lastExportDate)
+      : formatSyncDate(freshSettings.lastImportDate);
+
+    driveSyncStatusEl.style.color = unexported ? '#b45309' : 'var(--muted)';
+    driveSyncStatusEl.textContent = unexported
+      ? '⚠️ Modifiche locali da salvare su Drive'
+      : `✅ Tutto salvato su Drive · Ultimo allineamento: ${syncLabel}`;
+
+    if (driveSaveBtn) {
+      driveSaveBtn.className = `btn ${unexported ? 'btn-danger' : 'btn-primary'}`;
+    }
+    return unexported;
+  };
   driveSaveBtn?.addEventListener('click', async () => {
     driveSaveBtn.disabled = true;
     try {
@@ -307,15 +332,23 @@ export async function renderOthersView(params: {
     driveCheckBtn.disabled = true;
     try {
       toast.show('Verifica in corso su Google Drive...');
-      const latest = await googleDriveService.getLatestBackupFile();
+      const [latest, unexported] = await Promise.all([
+        googleDriveService.getLatestBackupFile(),
+        refreshSyncStatus(),
+      ]);
+      if (onRefreshChrome) {
+        await onRefreshChrome();
+      }
       if (!latest) {
-        toast.show('Nessun salvataggio trovato su Google Drive.');
+        toast.show(
+          unexported
+            ? 'Nessun salvataggio trovato su Google Drive, ma hai modifiche locali da salvare. Clicca su "Salva su Drive".'
+            : 'Nessun salvataggio trovato su Google Drive.',
+        );
         return;
       }
       const cloudTimestamp = latest.headerTimestamp;
       const localImportTimestamp = parseBackupHeaderDate(settings.lastImportDate);
-
-      const unexported = await repo.hasUnexportedChanges();
 
       if (cloudTimestamp !== null && (localImportTimestamp === null || cloudTimestamp > localImportTimestamp)) {
         showConfirmDialog({
@@ -370,7 +403,7 @@ export async function renderOthersView(params: {
       <hr class="divider" style="margin: 0.85rem 0;" />
 
       <details style="margin: 0.5rem 0;">
-        <summary style="cursor: pointer; font-weight: 700; color: var(--primary);">
+        <summary id="backup-history-summary" style="cursor: pointer; font-weight: 700; color: var(--primary);">
           📦 Cronologia Copie Interne (${backups.length})
         </summary>
         <div id="backup-history-container" style="margin-top: 0.65rem;"></div>
@@ -428,13 +461,21 @@ export async function renderOthersView(params: {
   });
 
   // Riempimento lista backup interni
+  const historySummary = maintCard.querySelector<HTMLElement>('#backup-history-summary')!;
   const historyContainer = maintCard.querySelector<HTMLElement>('#backup-history-container')!;
-  if (backups.length === 0) {
-    const p = document.createElement('p');
-    p.className = 'muted small-note';
-    p.textContent = 'Nessun backup salvato internamente.';
-    historyContainer.appendChild(p);
-  } else {
+
+  const renderBackupHistory = () => {
+    historySummary.textContent = `📦 Cronologia Copie Interne (${backups.length})`;
+    historyContainer.innerHTML = '';
+
+    if (backups.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'muted small-note';
+      p.textContent = 'Nessun backup salvato internamente.';
+      historyContainer.appendChild(p);
+      return;
+    }
+
     const bList = document.createElement('div');
     bList.className = 'card-list';
     for (const item of backups) {
@@ -472,13 +513,16 @@ export async function renderOthersView(params: {
       });
       row.querySelector('[data-action="delete"]')?.addEventListener('click', async () => {
         await repo.deleteBackupHistoryItem(item.id);
+        backups = await repo.getBackupHistory();
         toast.show('Backup rimosso dalla cronologia.');
-        await renderOthersView(params);
+        renderBackupHistory();
       });
       bList.appendChild(row);
     }
     historyContainer.appendChild(bList);
-  }
+  };
+
+  renderBackupHistory();
 
   // Clear Database
   maintCard.querySelector('#clear-db-btn')?.addEventListener('click', () => {
