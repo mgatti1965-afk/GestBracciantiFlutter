@@ -6,6 +6,7 @@ import type { FestiveDaysType } from '../../domain/calc';
 import {
   escapeHtml,
   formatDateTime,
+  pickCsvFileFromDownloads,
   saveTextFileLocally,
   showConfirmDialog,
   type ToastController,
@@ -34,9 +35,8 @@ export async function renderOthersView(params: {
     return ts !== null ? formatDateTime(ts) : dateStr;
   };
 
-  let [settings, backups, hasUnexported] = await Promise.all([
+  let [settings, hasUnexported] = await Promise.all([
     repo.getSettings(),
-    repo.getBackupHistory(),
     repo.hasUnexportedChanges(),
   ]);
 
@@ -387,27 +387,18 @@ export async function renderOthersView(params: {
         🛠️ Avanzate e Ripristino
       </summary>
       <p class="muted small-note" style="margin-top: 0.5rem;">
-        Esportazione/importazione manuale di file CSV sul dispositivo, cronologia delle copie interne e reset del database locale.
+        Esportazione/importazione manuale di file CSV sul dispositivo e reset del database locale.
       </p>
 
       <div class="two-col-grid" style="margin: 0.75rem 0;">
         <button type="button" class="btn btn-secondary btn-sm" id="export-local-csv-btn">
           📤 Esporta CSV su dispositivo
         </button>
-        <label class="btn btn-secondary btn-sm file-btn">
+        <button type="button" class="btn btn-secondary btn-sm" id="import-local-csv-btn">
           📂 Importa CSV da dispositivo
-          <input type="file" id="local-import-input" accept=".csv,text/csv" hidden />
-        </label>
+        </button>
+        <input type="file" id="local-import-input" accept=".csv,text/csv" hidden />
       </div>
-
-      <hr class="divider" style="margin: 0.85rem 0;" />
-
-      <details style="margin: 0.5rem 0;">
-        <summary id="backup-history-summary" style="cursor: pointer; font-weight: 700; color: var(--primary);">
-          📦 Cronologia Copie Interne (${backups.length})
-        </summary>
-        <div id="backup-history-container" style="margin-top: 0.65rem;"></div>
-      </details>
 
       <hr class="divider" style="margin: 0.85rem 0;" />
 
@@ -436,93 +427,47 @@ export async function renderOthersView(params: {
   });
 
   // Import local CSV
+  const importLocalCsvBtn = maintCard.querySelector<HTMLButtonElement>('#import-local-csv-btn');
   const localImportInput = maintCard.querySelector<HTMLInputElement>('#local-import-input');
+
+  const confirmAndImportCsv = (fileName: string, text: string) => {
+    showConfirmDialog({
+      title: 'Conferma Importazione File',
+      message: `Attenzione: caricamento dati da "${fileName}". Questa operazione sostituirà i dati attuali (verrà prima salvata una copia automatica interna). Confermi?`,
+      confirmLabel: 'Conferma',
+      danger: true,
+      onConfirm: async () => {
+        const res = await repo.importFullBackup(text);
+        toast.show(`Dati importati: ${res.years} annate, ${res.workers} braccianti, ${res.logs} log.`);
+        await onDatabaseChanged();
+      },
+    });
+  };
+
+  importLocalCsvBtn?.addEventListener('click', async () => {
+    if (!localImportInput) return;
+    try {
+      const picked = await pickCsvFileFromDownloads(localImportInput);
+      if (picked) {
+        confirmAndImportCsv(picked.name, picked.text);
+      }
+    } catch (err) {
+      toast.show(err instanceof Error ? err.message : 'File non riconosciuto come backup valido.', true);
+    }
+  });
+
   localImportInput?.addEventListener('change', async () => {
     const file = localImportInput.files?.[0];
     if (!file) return;
     try {
       const text = await file.text();
-      showConfirmDialog({
-        title: 'Conferma Importazione File',
-        message: `Attenzione: caricamento dati da "${file.name}". Questa operazione sostituirà i dati attuali (verrà prima salvata una copia automatica interna). Confermi?`,
-        confirmLabel: 'Conferma',
-        danger: true,
-        onConfirm: async () => {
-          const res = await repo.importFullBackup(text);
-          toast.show(`Dati importati: ${res.years} annate, ${res.workers} braccianti, ${res.logs} log.`);
-          await onDatabaseChanged();
-        },
-      });
+      confirmAndImportCsv(file.name, text);
     } catch (err) {
       toast.show(err instanceof Error ? err.message : 'File non riconosciuto come backup valido.', true);
     } finally {
       localImportInput.value = '';
     }
   });
-
-  // Riempimento lista backup interni
-  const historySummary = maintCard.querySelector<HTMLElement>('#backup-history-summary')!;
-  const historyContainer = maintCard.querySelector<HTMLElement>('#backup-history-container')!;
-
-  const renderBackupHistory = () => {
-    historySummary.textContent = `📦 Cronologia Copie Interne (${backups.length})`;
-    historyContainer.innerHTML = '';
-
-    if (backups.length === 0) {
-      const p = document.createElement('p');
-      p.className = 'muted small-note';
-      p.textContent = 'Nessun backup salvato internamente.';
-      historyContainer.appendChild(p);
-      return;
-    }
-
-    const bList = document.createElement('div');
-    bList.className = 'card-list';
-    for (const item of backups) {
-      const row = document.createElement('div');
-      row.className = 'backup-row';
-      row.innerHTML = `
-        <div>
-          <strong>${escapeHtml(item.filename)}</strong>
-          <div class="muted small-note">${escapeHtml(formatDateTime(item.createdAt))}</div>
-        </div>
-        <div class="backup-row-actions">
-          <button type="button" class="btn btn-ghost btn-sm" data-action="download">Scarica</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-action="restore">Ripristina</button>
-          <button type="button" class="btn-icon-danger" data-action="delete" title="Elimina backup">🗑</button>
-        </div>
-      `;
-      row.querySelector('[data-action="download"]')?.addEventListener('click', async () => {
-        const localResult = await saveTextFileLocally(item.filename, item.csvContent);
-        if (localResult !== 'cancelled') {
-          toast.show('Backup scaricato.');
-        }
-      });
-      row.querySelector('[data-action="restore"]')?.addEventListener('click', () => {
-        showConfirmDialog({
-          title: 'Ripristina Backup',
-          message: `Vuoi ripristinare il backup "${item.filename}"? I dati attuali verranno sostituiti.`,
-          confirmLabel: 'Ripristina',
-          danger: true,
-          onConfirm: async () => {
-            await repo.importFullBackup(item.csvContent);
-            toast.show('Backup ripristinato correttamente!');
-            await onDatabaseChanged();
-          },
-        });
-      });
-      row.querySelector('[data-action="delete"]')?.addEventListener('click', async () => {
-        await repo.deleteBackupHistoryItem(item.id);
-        backups = await repo.getBackupHistory();
-        toast.show('Backup rimosso dalla cronologia.');
-        renderBackupHistory();
-      });
-      bList.appendChild(row);
-    }
-    historyContainer.appendChild(bList);
-  };
-
-  renderBackupHistory();
 
   // Clear Database
   maintCard.querySelector('#clear-db-btn')?.addEventListener('click', () => {

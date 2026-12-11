@@ -85,34 +85,43 @@ export function downloadTextFile(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
-interface SaveFilePickerWindow {
-  showSaveFilePicker?: (options?: {
-    suggestedName?: string;
+interface OpenFilePickerWindow {
+  showOpenFilePicker?: (options?: {
+    multiple?: boolean;
+    startIn?: 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos';
     types?: Array<{
       description?: string;
       accept: Record<string, string[]>;
     }>;
-  }) => Promise<{
-    createWritable(): Promise<{
-      write(data: string): Promise<void>;
-      close(): Promise<void>;
-    }>;
-  }>;
+  }) => Promise<Array<{
+    getFile(): Promise<File>;
+  }>>;
 }
 
 /**
- * Salva un file CSV in locale usando File System Access API su desktop (per
- * permettere la sovrascrittura dello stesso file) con fallback al download classico.
+ * Salva un file CSV direttamente nella cartella Download del browser.
  */
 export async function saveTextFileLocally(
   filename: string,
   content: string,
 ): Promise<'saved' | 'downloaded' | 'cancelled'> {
-  const picker = (window as unknown as SaveFilePickerWindow).showSaveFilePicker;
+  downloadTextFile(filename, content);
+  return 'downloaded';
+}
+
+/**
+ * Apre un file CSV partendo dalla cartella Download (su browser che supportano
+ * File System Access API), altrimenti attiva il selettore file standard.
+ */
+export async function pickCsvFileFromDownloads(
+  fallbackInput: HTMLInputElement,
+): Promise<{ name: string; text: string } | null> {
+  const picker = (window as unknown as OpenFilePickerWindow).showOpenFilePicker;
   if (typeof picker === 'function') {
     try {
-      const handle = await picker({
-        suggestedName: filename,
+      const handles = await picker({
+        multiple: false,
+        startIn: 'downloads',
         types: [
           {
             description: 'File CSV',
@@ -120,19 +129,19 @@ export async function saveTextFileLocally(
           },
         ],
       });
-      const writable = await handle.createWritable();
-      await writable.write(content);
-      await writable.close();
-      return 'saved';
+      const handle = handles[0];
+      if (!handle) return null;
+      const file = await handle.getFile();
+      return { name: file.name, text: await file.text() };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        return 'cancelled';
+        return null;
       }
-      // Es. SecurityError se la user-activation è scaduta dopo chiamate async: fallback al download classico
+      // Fallback al selettore file standard se showOpenFilePicker non è utilizzabile
     }
   }
-  downloadTextFile(filename, content);
-  return 'downloaded';
+  fallbackInput.click();
+  return null;
 }
 
 export interface ToastController {
