@@ -852,6 +852,36 @@ export class AppRepository {
     return { isOverridden: targetManualState, affectedCount };
   }
 
+  async commitBackupSync(params: {
+    filename: string;
+    csvContent: string;
+    exportDate: Date;
+    headerDate: string;
+  }): Promise<void> {
+    const { filename, csvContent, exportDate, headerDate } = params;
+    await withTransaction([STORE_BACKUPS, STORE_SETTINGS], 'readwrite', async (tx) => {
+      await requestToPromise(
+        tx.objectStore(STORE_BACKUPS).add({
+          filename,
+          createdAt: exportDate.getTime(),
+          csvContent,
+        }),
+      );
+      const settingsStore = tx.objectStore(STORE_SETTINGS);
+      const stored = (await requestToPromise(settingsStore.get(SETTINGS_KEY))) as
+        | ({ key: string } & Partial<OwnerSettings>)
+        | undefined;
+      const merged = normalizeSettings({
+        ...stored,
+        saveCountSinceBackup: 0,
+        lastExportDate: exportDate.getTime(),
+        lastImportDate: headerDate,
+        lastMutationDate: 0,
+      });
+      await requestToPromise(settingsStore.put({ key: SETTINGS_KEY, ...merged }));
+    });
+  }
+
   async exportFullBackup(saveInHistory = true): Promise<{
     filename: string;
     csvContent: string;
@@ -865,27 +895,7 @@ export class AppRepository {
     const filename = DRIVE_BACKUP_FILE_NAME;
 
     if (saveInHistory) {
-      await withTransaction([STORE_BACKUPS, STORE_SETTINGS], 'readwrite', async (tx) => {
-        await requestToPromise(
-          tx.objectStore(STORE_BACKUPS).add({
-            filename,
-            createdAt: exportDate.getTime(),
-            csvContent,
-          }),
-        );
-        const settingsStore = tx.objectStore(STORE_SETTINGS);
-        const stored = (await requestToPromise(settingsStore.get(SETTINGS_KEY))) as
-          | ({ key: string } & Partial<OwnerSettings>)
-          | undefined;
-        const merged = normalizeSettings({
-          ...stored,
-          saveCountSinceBackup: 0,
-          lastExportDate: exportDate.getTime(),
-          lastImportDate: headerDate,
-          lastMutationDate: 0,
-        });
-        await requestToPromise(settingsStore.put({ key: SETTINGS_KEY, ...merged }));
-      });
+      await this.commitBackupSync({ filename, csvContent, exportDate, headerDate });
     }
 
     return { filename, csvContent, exportDate, headerDate };

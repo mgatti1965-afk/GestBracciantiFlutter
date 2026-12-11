@@ -1,4 +1,5 @@
 import { AppRepository } from './data/appRepository';
+import { saveToGoogleDrive } from './data/driveSync';
 import { googleDriveService } from './data/googleDriveService';
 import { parseBackupHeaderDate } from './domain/backupCsv';
 import { toLocalMidnightMillis } from './domain/models';
@@ -80,7 +81,7 @@ export async function renderApp(): Promise<HTMLElement> {
     e.returnValue = '';
 
     // Se l'utente clicca "Annulla" nel popup del browser, il timer viene eseguito
-    // al ripristino della pagina e lo porta su Varie -> Esporta Backup CSV.
+    // al ripristino della pagina e lo porta su Varie -> Salva su Drive.
     window.setTimeout(() => {
       if (!currentYear || !hasPendingExport) {
         return;
@@ -88,12 +89,12 @@ export async function renderApp(): Promise<HTMLElement> {
       activeTab = 'OTHERS';
       activeDayDetailDate = null;
       void renderCurrentRoute().then(() => {
-        const exportBtn = mainContent.querySelector<HTMLButtonElement>('#export-backup-btn');
-        if (exportBtn) {
-          exportBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          exportBtn.focus();
+        const saveBtn = mainContent.querySelector<HTMLButtonElement>('#drive-save-btn');
+        if (saveBtn) {
+          saveBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          saveBtn.focus();
         }
-        toast.show('Esporta il backup per salvare le modifiche prima di uscire.');
+        toast.show('Salva le modifiche su Google Drive prima di uscire.');
       });
     }, 0);
   });
@@ -153,7 +154,7 @@ export async function renderApp(): Promise<HTMLElement> {
       const p = document.createElement('p');
       p.className = 'modal-text';
       p.textContent =
-        "Hai effettuato diverse operazioni dall'ultimo backup. Ti consiglio di esportare un backup CSV dalla scheda Varie per mettere al sicuro i tuoi dati.";
+        "Hai effettuato diverse operazioni dall'ultimo salvataggio su Drive. Ti consiglio di salvare i dati su Google Drive per tenerli al sicuro.";
       modal.body.appendChild(p);
       const okBtn = document.createElement('button');
       okBtn.type = 'button';
@@ -204,7 +205,7 @@ export async function renderApp(): Promise<HTMLElement> {
         <div class="topbar-actions">
           ${
             hasUnexported
-              ? '<button type="button" class="export-needed-badge" id="topbar-export-needed" title="Ci sono modifiche locali non ancora salvate su Google Drive. Clicca per andare a Varie">⚠️ Modifiche non salvate</button>'
+              ? '<button type="button" class="export-needed-badge" id="topbar-export-needed" title="Hai modifiche locali non ancora salvate su Google Drive. Clicca per salvare ora su Drive.">☁️ Salva su Drive</button>'
               : ''
           }
           <button type="button" class="btn btn-ghost btn-icon" id="topbar-help" title="Guida contestuale">?</button>
@@ -213,9 +214,26 @@ export async function renderApp(): Promise<HTMLElement> {
       </div>
     `;
 
-    topBar.querySelector('#topbar-export-needed')?.addEventListener('click', async () => {
-      activeTab = 'OTHERS';
-      await renderCurrentRoute();
+    const topbarSaveBtn = topBar.querySelector<HTMLButtonElement>('#topbar-export-needed');
+    topbarSaveBtn?.addEventListener('click', async () => {
+      topbarSaveBtn.disabled = true;
+      try {
+        const res = await saveToGoogleDrive({ repo, toast });
+        if (res.status === 'synced') {
+          if (activeTab === 'OTHERS') {
+            await renderCurrentRoute();
+          } else {
+            await renderChrome();
+          }
+        }
+      } catch (err) {
+        toast.show(
+          err instanceof Error ? err.message : 'Errore durante il salvataggio su Google Drive.',
+          true,
+        );
+      } finally {
+        topbarSaveBtn.disabled = false;
+      }
     });
 
     // Replace textContent safely for notes in case of special characters
@@ -248,7 +266,7 @@ export async function renderApp(): Promise<HTMLElement> {
       <button type="button" class="nav-item ${activeTab === item.id ? 'active' : ''}" data-tab="${item.id}" style="position: relative;">
         <span class="nav-icon" aria-hidden="true">${item.icon}</span>
         <span class="nav-label">${item.label}</span>
-        ${item.showBadge ? '<span class="nav-item-badge-dot" title="Modifiche non esportate"></span>' : ''}
+        ${item.showBadge ? '<span class="nav-item-badge-dot" title="Modifiche da salvare su Drive"></span>' : ''}
       </button>
     `,
       )

@@ -1,4 +1,5 @@
 import type { AppRepository } from '../../data/appRepository';
+import { formatSyncDate, saveToGoogleDrive } from '../../data/driveSync';
 import { googleDriveService } from '../../data/googleDriveService';
 import { parseBackupHeaderDate } from '../../domain/backupCsv';
 import type { FestiveDaysType } from '../../domain/calc';
@@ -147,34 +148,38 @@ export async function renderOthersView(params: {
   screen.appendChild(settingsCard);
 
   // ==========================================
-  // 2. SINCRONIZZAZIONE E BACKUP (UNIFICATO)
+  // 2. GOOGLE DRIVE (CLOUD)
   // ==========================================
   const isDriveSignedIn = googleDriveService.isSignedIn();
   const driveEmail = googleDriveService.getUserEmail();
   const lastEmail = googleDriveService.getLastUserEmail();
+  const lastSyncLabel = settings.lastExportDate
+    ? formatDateTime(settings.lastExportDate)
+    : formatSyncDate(settings.lastImportDate);
 
   const syncCard = document.createElement('article');
   syncCard.className = 'card section-card';
   syncCard.innerHTML = `
-    <h3>Sincronizzazione e Backup</h3>
-    <p class="muted small-note">Salvataggio automatico su Google Drive e file CSV per allineare smartphone, tablet e PC.</p>
+    <h3>Google Drive</h3>
+    <p class="muted small-note">Salva e ripristina i dati sul cloud per mantenerli allineati tra smartphone, tablet e PC.</p>
 
-    ${
-      hasUnexported
-        ? `<div style="margin-bottom: 0.85rem; padding: 0.65rem 0.85rem; background: #fff3cd; color: #856404; border-radius: 8px; font-weight: 700; font-size: 0.85rem; border: 1px solid #ffeeba;">
-            ⚠️ Sono presenti modifiche locali non ancora salvate su Google Drive. Clicca su "Esporta Backup" per inviarle al cloud.
-           </div>`
-        : ''
-    }
-
-    <!-- Stato Google Drive -->
-    <div style="margin: 0.5rem 0 0.85rem 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; background: var(--surface-alt); padding: 0.6rem 0.85rem; border-radius: 8px;">
-      <div>
-        ${
-          isDriveSignedIn
-            ? `<span class="badge badge-success">🟢 Connesso: ${escapeHtml(driveEmail ?? 'Account Google')}</span>`
-            : '<span class="badge badge-warning">⚪ Google Drive non connesso</span>'
-        }
+    <!-- Stato Account e Allineamento -->
+    <div style="margin: 0.5rem 0 0.85rem 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; background: var(--surface-alt); padding: 0.75rem 0.85rem; border-radius: 8px;">
+      <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+        <div>
+          ${
+            isDriveSignedIn
+              ? `<span class="badge badge-success">🟢 Connesso: ${escapeHtml(driveEmail ?? 'Account Google')}</span>`
+              : '<span class="badge badge-warning">⚪ Google Drive non connesso</span>'
+          }
+        </div>
+        <div class="small-note" style="font-weight: 600; color: ${hasUnexported ? '#b45309' : 'var(--muted)'};">
+          ${
+            hasUnexported
+              ? '⚠️ Modifiche locali da salvare su Drive'
+              : `✅ Tutto salvato su Drive · Ultimo allineamento: ${escapeHtml(lastSyncLabel)}`
+          }
+        </div>
       </div>
       <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
         ${
@@ -186,57 +191,25 @@ export async function renderOthersView(params: {
       </div>
     </div>
 
-    <!-- Pulsanti Principali -->
-    <div class="two-col-grid" style="margin-bottom: 0.75rem;">
-      <button type="button" class="btn ${hasUnexported ? 'btn-danger' : 'btn-primary'}" id="export-backup-btn">
-        📤 Esporta Backup CSV
+    <!-- Pulsanti Principali Cloud -->
+    <div class="two-col-grid" style="margin-bottom: 0.65rem;">
+      <button type="button" class="btn ${hasUnexported ? 'btn-danger' : 'btn-primary'}" id="drive-save-btn">
+        ☁️ Salva su Drive
       </button>
-
-      ${
-        isDriveSignedIn
-          ? `<button type="button" class="btn btn-secondary" id="drive-import-btn">
-               📥 Importa da Google Drive
-             </button>`
-          : `<label class="btn btn-secondary file-btn">
-               📂 Importa Backup Locale
-               <input type="file" id="local-import-input" accept=".csv,text/csv" hidden />
-             </label>`
-      }
+      <button type="button" class="btn btn-secondary" id="drive-import-btn" ${isDriveSignedIn ? '' : 'disabled'}>
+        📥 Ripristina da Drive
+      </button>
     </div>
 
     ${
       isDriveSignedIn
-        ? `<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem;">
-            <label class="btn btn-ghost btn-sm file-btn">
-              📂 Oppure importa file locale
-              <input type="file" id="local-import-input" accept=".csv,text/csv" hidden />
-            </label>
+        ? `<div style="display: flex; justify-content: flex-end;">
             <button type="button" class="btn btn-ghost btn-sm" id="drive-check-btn">
-              🔄 Controlla Allineamento Drive
+              🔄 Verifica allineamento
             </button>
            </div>`
         : ''
     }
-
-    <!-- Tabella Stato Allineamento -->
-    <div class="sync-info-grid">
-      <div class="sync-info-item">
-        <span class="sync-info-label">Data Ultimo Import</span>
-        <span class="sync-info-value">${escapeHtml(formatImportDate(settings.lastImportDate))}</span>
-      </div>
-      <div class="sync-info-item">
-        <span class="sync-info-label">Data Ultima Modifica</span>
-        <span class="sync-info-value">${
-          settings.lastMutationDate ? escapeHtml(formatDateTime(settings.lastMutationDate)) : 'Nessuna'
-        }</span>
-      </div>
-      <div class="sync-info-item">
-        <span class="sync-info-label">Data Ultimo Export</span>
-        <span class="sync-info-value">${
-          settings.lastExportDate ? escapeHtml(formatDateTime(settings.lastExportDate)) : 'Nessuno'
-        }</span>
-      </div>
-    </div>
   `;
 
   // Drive Connect / Disconnect / Switch
@@ -280,63 +253,22 @@ export async function renderOthersView(params: {
     await refreshSelf();
   });
 
-  // Export Button (con controllo di sicurezza cloud)
-  const exportBackupBtn = syncCard.querySelector<HTMLButtonElement>('#export-backup-btn');
-  exportBackupBtn?.addEventListener('click', async () => {
-    exportBackupBtn.disabled = true;
+  // Salva su Drive (senza creare file CSV locali)
+  const driveSaveBtn = syncCard.querySelector<HTMLButtonElement>('#drive-save-btn');
+  driveSaveBtn?.addEventListener('click', async () => {
+    driveSaveBtn.disabled = true;
     try {
-      if (googleDriveService.isSignedIn()) {
-        toast.show('Controllo allineamento su Google Drive prima dello scarico...');
-        const latestCloud = await googleDriveService.getLatestBackupFile();
-        if (latestCloud) {
-          const cloudTimestamp = latestCloud.headerTimestamp;
-          const localImportTimestamp = parseBackupHeaderDate(settings.lastImportDate);
-          if (cloudTimestamp !== null && localImportTimestamp !== null && cloudTimestamp > localImportTimestamp) {
-            showConfirmDialog({
-              title: 'Export Bloccato: Serve Allineamento',
-              message: `Impossibile procedere con l'Export: su Google Drive è presente un backup più recente (${formatImportDate(latestCloud.headerDate)}) rispetto alla data del tuo archivio (${formatImportDate(settings.lastImportDate)}).\n\nÈ necessario procedere prima all'import dei dati per non sovrascrivere le modifiche apportate da un altro dispositivo.`,
-              confirmLabel: 'Ho capito',
-              cancelLabel: '',
-              onConfirm: () => {},
-            });
-            return;
-          }
-        }
+      const res = await saveToGoogleDrive({ repo, toast });
+      if (res.status === 'synced') {
+        await refreshSelf();
       }
-
-      const { filename, csvContent } = await repo.exportFullBackup(true);
-
-      if (googleDriveService.isSignedIn()) {
-        try {
-          await googleDriveService.uploadBackupFile(csvContent);
-          const localResult = await saveTextFileLocally(filename, csvContent);
-          toast.show(
-            localResult === 'cancelled'
-              ? 'Backup salvato su Google Drive (salvataggio locale annullato).'
-              : 'Backup salvato su Google Drive e in locale!',
-          );
-        } catch (uploadErr) {
-          await repo.recordMutation();
-          await saveTextFileLocally(filename, csvContent);
-          toast.show(
-            `Backup salvato in locale, ma errore nel caricamento su Drive: ${
-              uploadErr instanceof Error ? uploadErr.message : String(uploadErr)
-            }`,
-            true,
-          );
-        }
-      } else {
-        const localResult = await saveTextFileLocally(filename, csvContent);
-        if (localResult !== 'cancelled') {
-          toast.show('Backup salvato in locale e nella cronologia interna!');
-        }
-      }
-
-      await refreshSelf();
     } catch (err) {
-      toast.show(err instanceof Error ? err.message : 'Errore durante l’esportazione.', true);
+      toast.show(
+        err instanceof Error ? err.message : 'Errore durante il salvataggio su Google Drive.',
+        true,
+      );
     } finally {
-      exportBackupBtn.disabled = false;
+      driveSaveBtn.disabled = false;
     }
   });
 
@@ -345,25 +277,25 @@ export async function renderOthersView(params: {
   driveImportBtn?.addEventListener('click', async () => {
     driveImportBtn.disabled = true;
     try {
-      toast.show('Ricerca ultimo backup su Google Drive...');
+      toast.show('Ricerca ultimo salvataggio su Google Drive...');
       const latest = await googleDriveService.getLatestBackupFile();
       if (!latest) {
-        toast.show('Nessun file di backup trovato nella cartella GestBraccianti_Backup su Drive.', true);
+        toast.show('Nessun salvataggio trovato nella cartella GestBraccianti_Backup su Drive.', true);
         return;
       }
       showConfirmDialog({
-        title: 'Importa Backup da Google Drive',
-        message: `Verrà scaricato e importato il backup "${latest.name}" (Data: ${formatImportDate(latest.headerDate)}). Questa operazione sostituirà i dati attuali con quelli del cloud (verrà prima salvato un backup automatico interno). Confermi?`,
-        confirmLabel: 'Conferma Import',
+        title: 'Ripristina da Google Drive',
+        message: `Verranno scaricati e ripristinati i dati da "${latest.name}" (Data: ${formatImportDate(latest.headerDate)}). Questa operazione sostituirà i dati attuali con quelli del cloud (verrà prima salvata una copia di sicurezza interna). Confermi?`,
+        confirmLabel: 'Conferma Ripristino',
         danger: true,
         onConfirm: async () => {
           const res = await repo.importFullBackup(latest.content);
-          toast.show(`Dati importati: ${res.years} annate, ${res.workers} braccianti, ${res.logs} log.`);
+          toast.show(`Dati ripristinati: ${res.years} annate, ${res.workers} braccianti, ${res.logs} log.`);
           await onDatabaseChanged();
         },
       });
     } catch (err) {
-      toast.show(err instanceof Error ? err.message : 'Errore import da Google Drive.', true);
+      toast.show(err instanceof Error ? err.message : 'Errore ripristino da Google Drive.', true);
     } finally {
       driveImportBtn.disabled = false;
     }
@@ -377,7 +309,7 @@ export async function renderOthersView(params: {
       toast.show('Verifica in corso su Google Drive...');
       const latest = await googleDriveService.getLatestBackupFile();
       if (!latest) {
-        toast.show('Nessun file di backup trovato su Google Drive.');
+        toast.show('Nessun salvataggio trovato su Google Drive.');
         return;
       }
       const cloudTimestamp = latest.headerTimestamp;
@@ -388,19 +320,19 @@ export async function renderOthersView(params: {
       if (cloudTimestamp !== null && (localImportTimestamp === null || cloudTimestamp > localImportTimestamp)) {
         showConfirmDialog({
           title: 'Serve Allineamento dal Cloud',
-          message: `Su Google Drive è presente un file più recente:\n\n• File Cloud: "${latest.name}"\n• Data Cloud: ${formatImportDate(latest.headerDate)}\n• Data Locale: ${formatImportDate(settings.lastImportDate)}\n\nÈ necessario procedere all'import per allineare questo dispositivo.`,
-          confirmLabel: 'Importa Ora da Drive',
+          message: `Su Google Drive è presente una versione più recente:\n\n• Data Cloud: ${formatImportDate(latest.headerDate)}\n• Data Locale: ${formatImportDate(settings.lastImportDate)}\n\nÈ necessario ripristinare i dati da Drive per allineare questo dispositivo.`,
+          confirmLabel: 'Ripristina Ora da Drive',
           cancelLabel: 'Chiudi',
           onConfirm: async () => {
             await repo.importFullBackup(latest.content);
-            toast.show('Dati importati e allineati con Google Drive!');
+            toast.show('Dati ripristinati e allineati con Google Drive!');
             await onDatabaseChanged();
           },
         });
       } else if (unexported) {
-        toast.show('Il cloud è allineato all’ultimo import, ma hai nuove modifiche locali. Clicca su "Esporta Backup" per salvarle su Drive.');
+        toast.show('Il cloud è allineato all’ultimo import, ma hai nuove modifiche locali. Clicca su "Salva su Drive" per inviarle.');
       } else {
-        toast.show(`Archivio già allineato! Ultimo backup cloud: ${formatImportDate(latest.headerDate)}`);
+        toast.show(`Archivio già allineato! Ultimo salvataggio cloud: ${formatImportDate(latest.headerDate)}`);
       }
     } catch (err) {
       toast.show(err instanceof Error ? err.message : 'Errore verifica Google Drive.', true);
@@ -409,8 +341,69 @@ export async function renderOthersView(params: {
     }
   });
 
+  screen.appendChild(syncCard);
+
+  // ==========================================
+  // 3. AVANZATE E RIPRISTINO (RICHIUDIBILE)
+  // ==========================================
+  const maintCard = document.createElement('article');
+  maintCard.className = 'card section-card';
+  maintCard.innerHTML = `
+    <details>
+      <summary style="cursor: pointer; font-weight: 700; font-size: 1.05rem; list-style-position: inside;">
+        🛠️ Avanzate e Ripristino
+      </summary>
+      <p class="muted small-note" style="margin-top: 0.5rem;">
+        Esportazione/importazione manuale di file CSV sul dispositivo, cronologia delle copie interne e reset del database locale.
+      </p>
+
+      <div class="two-col-grid" style="margin: 0.75rem 0;">
+        <button type="button" class="btn btn-secondary btn-sm" id="export-local-csv-btn">
+          📤 Esporta CSV su dispositivo
+        </button>
+        <label class="btn btn-secondary btn-sm file-btn">
+          📂 Importa CSV da dispositivo
+          <input type="file" id="local-import-input" accept=".csv,text/csv" hidden />
+        </label>
+      </div>
+
+      <hr class="divider" style="margin: 0.85rem 0;" />
+
+      <details style="margin: 0.5rem 0;">
+        <summary style="cursor: pointer; font-weight: 700; color: var(--primary);">
+          📦 Cronologia Copie Interne (${backups.length})
+        </summary>
+        <div id="backup-history-container" style="margin-top: 0.65rem;"></div>
+      </details>
+
+      <hr class="divider" style="margin: 0.85rem 0;" />
+
+      <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+        <div class="muted small-note">Elimina tutti i dati locali memorizzati nel browser.</div>
+        <button type="button" class="btn btn-danger-outline btn-sm" id="clear-db-btn">Svuota Database</button>
+      </div>
+    </details>
+  `;
+
+  // Esportazione manuale CSV su dispositivo
+  const exportLocalCsvBtn = maintCard.querySelector<HTMLButtonElement>('#export-local-csv-btn');
+  exportLocalCsvBtn?.addEventListener('click', async () => {
+    exportLocalCsvBtn.disabled = true;
+    try {
+      const { filename, csvContent } = await repo.exportFullBackup(false);
+      const localResult = await saveTextFileLocally(filename, csvContent);
+      if (localResult !== 'cancelled') {
+        toast.show('File CSV salvato sul dispositivo.');
+      }
+    } catch (err) {
+      toast.show(err instanceof Error ? err.message : 'Errore durante l’esportazione CSV.', true);
+    } finally {
+      exportLocalCsvBtn.disabled = false;
+    }
+  });
+
   // Import local CSV
-  const localImportInput = syncCard.querySelector<HTMLInputElement>('#local-import-input');
+  const localImportInput = maintCard.querySelector<HTMLInputElement>('#local-import-input');
   localImportInput?.addEventListener('change', async () => {
     const file = localImportInput.files?.[0];
     if (!file) return;
@@ -418,7 +411,7 @@ export async function renderOthersView(params: {
       const text = await file.text();
       showConfirmDialog({
         title: 'Conferma Importazione File',
-        message: `Attenzione: caricamento dati da "${file.name}". Questa operazione sostituirà i dati attuali (verrà prima salvato un backup automatico interno). Confermi?`,
+        message: `Attenzione: caricamento dati da "${file.name}". Questa operazione sostituirà i dati attuali (verrà prima salvata una copia automatica interna). Confermi?`,
         confirmLabel: 'Conferma',
         danger: true,
         onConfirm: async () => {
@@ -433,32 +426,6 @@ export async function renderOthersView(params: {
       localImportInput.value = '';
     }
   });
-
-  screen.appendChild(syncCard);
-
-  // ==========================================
-  // 3. MANUTENZIONE E CRONOLOGIA (IN FONDO)
-  // ==========================================
-  const maintCard = document.createElement('article');
-  maintCard.className = 'card section-card';
-  maintCard.innerHTML = `
-    <h3>Manutenzione e Cronologia</h3>
-    <p class="muted small-note">Archivio storico dei backup interni e gestione del database locale.</p>
-
-    <details style="margin: 0.75rem 0;">
-      <summary style="cursor: pointer; font-weight: 700; color: var(--primary);">
-        📦 Cronologia Backup Interni (${backups.length})
-      </summary>
-      <div id="backup-history-container" style="margin-top: 0.65rem;"></div>
-    </details>
-
-    <hr class="divider" style="margin: 0.85rem 0;" />
-
-    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
-      <div class="muted small-note">Elimina tutti i dati locali memorizzati nel browser.</div>
-      <button type="button" class="btn btn-danger-outline btn-sm" id="clear-db-btn">Svuota Database</button>
-    </div>
-  `;
 
   // Riempimento lista backup interni
   const historyContainer = maintCard.querySelector<HTMLElement>('#backup-history-container')!;
